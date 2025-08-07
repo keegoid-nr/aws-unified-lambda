@@ -152,7 +152,7 @@ Resources:
       Name: !Ref CloudWatchMetricStreamName
       FirehoseArn: !GetAtt FirehoseStreamToNewRelic.Arn
       RoleArn: !GetAtt MetricStreamRole.Arn
-      OutputFormat: 'opentelemetry1.0'
+      OutputFormat: 'opentelemetry0.7'
   ConfigurationRecorder:
     Type: AWS::Config::ConfigurationRecorder
     Condition: ShouldCreateConfig
