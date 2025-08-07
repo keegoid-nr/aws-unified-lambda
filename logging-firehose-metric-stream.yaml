@@ -227,7 +227,7 @@ Resources:
   NewrelicMetricsStack:
     Type: AWS::CloudFormation::Stack
     Properties:
-      TemplateURL: https://nr-downloads-main.s3.amazonaws.com/cloud_integrations/aws/cloudformation/newrelic-cloudformation-mstreams.yml
+      TemplateURL: ./newrelic-cloudformation-mstreams.yaml
       Parameters:
         IAMRoleName: !Ref IAMRoleName
         NewRelicAccountId: !Ref NewRelicAccountId

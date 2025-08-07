@@ -1,0 +1,213 @@
+AWSTemplateFormatVersion: 2010-09-09
+Description: Newrelic AWS Integration
+Mappings:
+  GraphqlAPIUrlMap:
+    NewRelicRegion:
+      US: 'https://api.newrelic.com/graphql'
+      EU: 'https://api.eu.newrelic.com/graphql'
+Parameters:
+  IAMRoleName:
+    Description: Customize the base name of IAM role for New relic AWS integration (the final role name will contain some id at the end)
+    Type: String
+    Default: NewRelicInfrastructure-Integrations
+  NewRelicAccountId:
+    Type: String
+    Description: Id of the account in New relic
+    AllowedPattern: "[0-9]+"
+    ConstraintDescription: must only contain numbers
+  NewRelicRegion:
+    Type: String
+    Description: Datacenter where the data will be sent (US/EU), DO NOT TOUCH
+    AllowedValues: [US, EU]
+  IntegrationName:
+    Type: String
+    Description: Name of the AWS integration that will be created in New relic
+    MinLength: 1
+    MaxLength: 255
+    AllowedPattern: "[a-zA-Z0-9_-]+"
+    ConstraintDescription: must only container letters (uppercase and lowercase), numbers, and characters '_', and '-' with max length of 255 total characters
+  NewRelicAPIKey:
+    Type: String
+    Description: New relic user key to use NerdGraph, our GraphQL API, create or get an existing key in https://one.newrelic.com/launcher/api-keys-ui.api-keys-launcher
+    NoEcho: true
+    MaxLength: 40
+    AllowedPattern: "^[^\\s]+$"
+    ConstraintDescription: "The parameter value cannot be empty, contain spaces, and must be alphanumeric and can contain symbols."
+  PollingIntegrationSlugs:
+    Type: CommaDelimitedList
+    Description: "Comma-delimited list of the polling integrations to configure"
+  MetricCollectionMode:
+    Type: String
+    Description: "Metrics Collection Mode to be chosen by customer between PUSH or PULL"
+    AllowedValues: [ PUSH, PULL ]
+  NewRelicLicenseKey:
+    Type: String
+    Description: New relic license key, create or get and existing key in https://one.newrelic.com/launcher/api-keys-ui.api-keys-launcher
+    NoEcho: true
+    MaxLength: 40
+    AllowedPattern: "^[^\\s]+$"
+    ConstraintDescription: "The parameter value cannot be empty, contain spaces, and must be alphanumeric and can contain symbols."
+  FirehoseStreamName:
+    Type: String
+    Description: Name of new Kinesis Firehose Delivery Stream (must be unique per AWS account in the same AWS Region)
+    Default: NewRelic-Delivery-Stream
+    MaxLength: 64
+    AllowedPattern: "[a-zA-Z0-9_.-]+"
+    ConstraintDescription: must only container letters (uppercase and lowercase), numbers, and characters '.', '_', and '-' with max length of 64 total characters
+  CloudWatchMetricStreamName:
+    Type: String
+    Description: Name of new CloudWatch Metric Stream (must be unique per AWS account in the same AWS Region)
+    Default: NewRelic-Metric-Stream
+    MaxLength: 255
+    AllowedPattern: "[a-zA-Z0-9_-]+"
+    ConstraintDescription: must only container letters (uppercase and lowercase), numbers, and characters '_', and '-' with max length of 255 total characters
+  S3BackupBucketName:
+    Type: String
+    Description: S3 Bucket Destination for failed events (must be globally unique across all AWS accounts in all AWS Regions within a partition)
+    Default: firehose-backup
+    MinLength: 3
+    MaxLength: 63
+    AllowedPattern: (?!(^xn--|-s3alias$))^[a-z0-9.][a-z0-9-.]{1,61}[a-z0-9.]$
+    ConstraintDescription: must adhere to the S3 bucket naming rules - https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucketnamingrules.html
+  CreateConfigService:
+    Type: String
+    Description: Enable and configure AWS Config to track resource changes. This enables additional discovery and monitoring capabilities. (Optional)
+    Default: false
+    AllowedValues: [ true, false ]
+  S3ConfigBucketName:
+    Type: String
+    Description: S3 Bucket Destination for delivery channel configuration (must be globally unique across all AWS accounts in all AWS Regions within a partition)
+    Default: config-backup
+    MinLength: 3
+    MaxLength: 63
+    AllowedPattern: (?!(^xn--|-s3alias$))^[a-z0-9.][a-z0-9-.]{1,61}[a-z0-9.]$
+    ConstraintDescription: must adhere to the S3 bucket naming rules - https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucketnamingrules.html
+Conditions:
+  # Condition to check if aws_auto_discovery is present in the provided pollingIntegrationSlugs
+  # Algorithm - Convert the pollingIntegrationSlugs (CommaDelimitedList) to String and split with the keyword "aws_auto_discovery"
+  # and then compare the split string with original string. Incase the keyword is not present, the original string and split string
+  # would be same and the condition will return false, otherwise true.
+  containsAutoDiscovery:
+    Fn::Not:
+      - Fn::Equals:
+          - !Join [",", !Ref PollingIntegrationSlugs]
+          - Fn::Select:
+              - 0
+              - Fn::Split:
+                  - 'aws_auto_discovery'
+                  - !Join [",", !Ref PollingIntegrationSlugs]
+Resources:
+  # A Macro used to generate Role and link account in NewRelic
+  NewrelicIntegrationRoleStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: "https://nr-downloads-main.s3.amazonaws.com/cloud_integrations/aws/cloudformation/newrelic-integration-role.yml"
+      Parameters:
+        IAMRoleName: !Join [ "-", [ !Ref IAMRoleName, !Select [4, !Split ['-', !Select [2, !Split ['/', !Ref AWS::StackId]]]] ] ]
+        NewRelicAccountId: !Ref NewRelicAccountId
+        PollingIntegrationSlugs: !Join [ ",", !Ref PollingIntegrationSlugs ]
+  NewrelicIntegrationLinkAccountRoleStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: "https://nr-downloads-main.s3.amazonaws.com/cloud_integrations/aws/cloudformation/newrelic-link-account-role.yml"
+  # The Graphql API call to link account in NewRelic
+  NewrelicLinkAccountStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: "https://nr-downloads-main.s3.amazonaws.com/cloud_integrations/aws/cloudformation/newrelic-link-account.yml"
+      Parameters:
+        NewRelicAccountId: !Ref NewRelicAccountId
+        IntegrationName: !Ref IntegrationName
+        NewRelicAPIKey: !Ref NewRelicAPIKey
+        GraphqlAPIUrl: !FindInMap [GraphqlAPIUrlMap, NewRelicRegion, !Ref NewRelicRegion]
+        RoleARN: !GetAtt NewrelicIntegrationRoleStack.Outputs.IntegrationRoleArn
+        LinkAccountRoleARN: !GetAtt NewrelicIntegrationLinkAccountRoleStack.Outputs.IntegrationRoleArn
+        MetricCollectionMode: !Ref MetricCollectionMode
+  # The Graphql API call to create polling integrations
+  NewrelicConfigureIntegrationsStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: "https://nr-downloads-main.s3.amazonaws.com/cloud_integrations/aws/cloudformation/newrelic-configure-integrations.yml"
+      Parameters:
+        NewRelicAccountId: !Ref NewRelicAccountId
+        PollingLinkedAccountId: !GetAtt NewrelicLinkAccountStack.Outputs.PollingLinkedAccountId
+        PollingIntegrationSlugs: !Join [ ",", !Ref PollingIntegrationSlugs ]
+        NewRelicAPIKey: !Ref NewRelicAPIKey
+        GraphqlAPIUrl: !FindInMap [ GraphqlAPIUrlMap, NewRelicRegion, !Ref NewRelicRegion ]
+  NewrelicConfigureIntegrationsStackAutoDiscovery:
+    Type: AWS::CloudFormation::Stack
+    Condition: containsAutoDiscovery
+    Properties:
+      TemplateURL: "https://nr-downloads-main.s3.amazonaws.com/cloud_integrations/aws/cloudformation/newrelic-configure-integrations.yml"
+      Parameters:
+        NewRelicAccountId: !Ref NewRelicAccountId
+        PollingLinkedAccountId: !GetAtt NewrelicLinkAccountStack.Outputs.PushLinkedAccountId
+        PollingIntegrationSlugs: !Join [ ",", !Ref PollingIntegrationSlugs ]
+        NewRelicAPIKey: !Ref NewRelicAPIKey
+        GraphqlAPIUrl: !FindInMap [ GraphqlAPIUrlMap, NewRelicRegion, !Ref NewRelicRegion ]
+  # Metric stream stack
+  NewrelicMetricStreamsStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: ./newrelic-metric-streams.yaml
+      Parameters:
+        NewRelicLicenseKey: !Ref NewRelicLicenseKey
+        NewRelicDatacenter: !Ref NewRelicRegion
+        FirehoseStreamName: !Ref FirehoseStreamName
+        CloudWatchMetricStreamName: !Ref CloudWatchMetricStreamName
+        S3BackupBucketName: !Ref S3BackupBucketName
+        CreateConfigService: !Ref CreateConfigService
+        S3ConfigBucketName: !Ref S3ConfigBucketName
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      -
+        Label:
+          default: 'AWS integration configuration'
+        Parameters:
+          - IntegrationName
+          - NewRelicAccountId
+          - NewRelicRegion
+          - IAMRoleName
+          - NewRelicAPIKey
+          - MetricCollectionMode
+          - PollingIntegrationSlugs
+      -
+        Label:
+          default: 'AWS Metric Stream Configuration'
+        Parameters:
+          - NewRelicLicenseKey
+          - CloudWatchMetricStreamName
+          - FirehoseStreamName
+          - S3BackupBucketName
+      -
+        Label:
+          default: 'AWS Config Service Configuration (Optional)'
+        Parameters:
+          - CreateConfigService
+          - S3ConfigBucketName
+    ParameterLabels:
+      IntegrationName:
+        default: 'Name of integration in NewRelic'
+      NewRelicAccountId:
+        default: 'NewRelic account ID'
+      IAMRoleName:
+        default: 'Role name for NewRelic'
+      NewRelicAPIKey:
+        default: 'NewRelic API Key'
+      MetricCollectionMode:
+        default: 'Metric collection mode'
+      CloudWatchMetricStreamName:
+        default: 'CloudWatch Metric Stream name'
+      FirehoseStreamName:
+        default: 'Kinesis Data Firehose name'
+      NewRelicRegion:
+        default: 'New Relic Datacenter Region'
+      NewRelicLicenseKey:
+        default: 'New Relic Ingest License Key'
+      S3BackupBucketName:
+        default: 'Firehose S3 backup bucket name'
+      CreateConfigService:
+        default: 'Enrich metrics with resource metadata from AWS Config?'
+      S3ConfigBucketName:
+        default: 'Config S3 backup bucket name'

@@ -62,6 +62,8 @@ jobs:
             "logging-lambda-firehose-metric-stream.yaml"
             "lambda-template.yaml"
             "logging-lambda-firehose-template.yaml"
+            "newrelic-cloudformation-mstreams.yaml"
+            "newrelic-metric-streams.yaml"
           )
           
           for TEMPLATE_FILE in "${TEMPLATES[@]}"; do
